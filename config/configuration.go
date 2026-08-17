@@ -229,6 +229,9 @@ type OriginRequestConfig struct {
 	IPRules []IngressIPRule `yaml:"ipRules" json:"ipRules,omitempty"`
 	// Attempt to connect to origin with HTTP/2
 	Http2Origin *bool `yaml:"http2Origin" json:"http2Origin,omitempty"`
+	// Stops cloudflared from transparently decompressing origin responses.
+	// Compressed responses are forwarded to Cloudflare's edge as they were received.
+	NoAutoDecompress *bool `yaml:"noAutoDecompress" json:"noAutoDecompress,omitempty"`
 	// Access holds all access related configs
 	Access *AccessConfig `yaml:"access" json:"access,omitempty"`
 }

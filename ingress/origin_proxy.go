@@ -27,8 +27,27 @@ type HTTPLocalProxy interface {
 	http.Handler
 }
 
+// fallbackAcceptEncoding is offered to the origin when NoAutoDecompress is enabled and the
+// eyeball request carries no Accept-Encoding of its own. Without it, disabling the stdlib
+// Transport's implicit "Accept-Encoding: gzip" would make origins answer uncompressed.
+const fallbackAcceptEncoding = "gzip, br"
+
+// setFallbackAcceptEncoding fills in an Accept-Encoding for origins that would otherwise see
+// none. A value already present on the eyeball request is left alone, so the encodings the
+// eyeball asked for remain the ones negotiated.
+func setFallbackAcceptEncoding(req *http.Request) {
+	if req.Header.Get("Accept-Encoding") == "" {
+		req.Header.Set("Accept-Encoding", fallbackAcceptEncoding)
+	}
+}
+
 func (o *unixSocketPath) RoundTrip(req *http.Request) (*http.Response, error) {
 	req.URL.Scheme = o.scheme
+
+	if o.noAutoDecompress {
+		setFallbackAcceptEncoding(req)
+	}
+
 	return o.transport.RoundTrip(req)
 }
 
@@ -53,6 +72,10 @@ func (o *httpService) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	if o.matchSNIToHost {
 		o.SetOriginServerName(req)
+	}
+
+	if o.noAutoDecompress {
+		setFallbackAcceptEncoding(req)
 	}
 
 	return o.transport.RoundTrip(req)

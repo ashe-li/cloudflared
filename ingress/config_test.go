@@ -89,6 +89,7 @@ func TestOriginRequestConfigOverrides(t *testing.T) {
 			ProxyAddress:           "127.1.2.3",
 			ProxyPort:              uint(100),
 			ProxyType:              "socks5",
+			NoAutoDecompress:       true,
 			IPRules: []ipaccess.Rule{
 				newIPRule(t, "10.0.0.0/8", []int{80, 8080}, false),
 				newIPRule(t, "fc00::/7", []int{443, 4443}, true),
@@ -114,6 +115,7 @@ func TestOriginRequestConfigOverrides(t *testing.T) {
 			ProxyAddress:           "interface",
 			ProxyPort:              uint(200),
 			ProxyType:              "",
+			NoAutoDecompress:       false,
 			IPRules: []ipaccess.Rule{
 				newIPRule(t, "10.0.0.0/16", []int{3000, 3030}, false),
 				newIPRule(t, "192.16.0.0/24", []int{5000, 5050}, true),
@@ -139,6 +141,7 @@ originRequest:
   proxyAddress: 127.1.2.3
   proxyPort: 100
   proxyType: socks5
+  noAutoDecompress: true
   ipRules:
   - prefix: "10.0.0.0/8"
     ports:
@@ -171,6 +174,7 @@ ingress:
     proxyAddress: interface
     proxyPort: 200
     proxyType: ""
+    noAutoDecompress: false
     ipRules:
     - prefix: "10.0.0.0/16"
       ports:
@@ -206,6 +210,7 @@ ingress:
 		"proxyAddress": "127.1.2.3",
 		"proxyPort": 100,
 		"proxyType": "socks5",
+		"noAutoDecompress": true,
 		"ipRules": [
 			{
 				"prefix": "10.0.0.0/8",
@@ -243,6 +248,7 @@ ingress:
 				"proxyAddress": "interface",
 				"proxyPort": 200,
 				"proxyType": "",
+				"noAutoDecompress": false,
 				"ipRules": [
 					{
 						"prefix": "10.0.0.0/16",
@@ -301,6 +307,7 @@ func TestOriginRequestConfigDefaults(t *testing.T) {
 			ProxyAddress:           "interface",
 			ProxyPort:              uint(200),
 			ProxyType:              "",
+			NoAutoDecompress:       true,
 			IPRules: []ipaccess.Rule{
 				newIPRule(t, "10.0.0.0/16", []int{3000, 3030}, false),
 				newIPRule(t, "192.16.0.0/24", []int{5000, 5050}, true),
@@ -331,6 +338,7 @@ ingress:
     proxyAddress: interface
     proxyPort: 200
     proxyType: ""
+    noAutoDecompress: true
     ipRules:
     - prefix: "10.0.0.0/16"
       ports:
@@ -375,6 +383,7 @@ ingress:
 				"proxyAddress": "interface",
 				"proxyPort": 200,
 				"proxyType": "",
+				"noAutoDecompress": true,
 				"ipRules": [
 					{
 						"prefix": "10.0.0.0/16",

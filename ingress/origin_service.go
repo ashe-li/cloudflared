@@ -41,9 +41,10 @@ type OriginService interface {
 
 // unixSocketPath is an OriginService representing a unix socket (which accepts HTTP or HTTPS)
 type unixSocketPath struct {
-	path      string
-	scheme    string
-	transport *http.Transport
+	path             string
+	scheme           string
+	transport        *http.Transport
+	noAutoDecompress bool
 }
 
 func (o *unixSocketPath) String() string {
@@ -60,6 +61,7 @@ func (o *unixSocketPath) start(log *zerolog.Logger, _ <-chan struct{}, cfg Origi
 		return err
 	}
 	o.transport = transport
+	o.noAutoDecompress = cfg.NoAutoDecompress
 	return nil
 }
 
@@ -68,10 +70,11 @@ func (o unixSocketPath) MarshalJSON() ([]byte, error) {
 }
 
 type httpService struct {
-	url            *url.URL
-	hostHeader     string
-	transport      *http.Transport
-	matchSNIToHost bool
+	url              *url.URL
+	hostHeader       string
+	transport        *http.Transport
+	matchSNIToHost   bool
+	noAutoDecompress bool
 }
 
 func (o *httpService) start(log *zerolog.Logger, _ <-chan struct{}, cfg OriginRequestConfig) error {
@@ -82,6 +85,7 @@ func (o *httpService) start(log *zerolog.Logger, _ <-chan struct{}, cfg OriginRe
 	o.hostHeader = cfg.HTTPHostHeader
 	o.transport = transport
 	o.matchSNIToHost = cfg.MatchSNIToHost
+	o.noAutoDecompress = cfg.NoAutoDecompress
 	return nil
 }
 
@@ -358,6 +362,11 @@ func newHTTPTransport(service OriginService, cfg OriginRequestConfig, log *zerol
 		ExpectContinueTimeout: 1 * time.Second,
 		TLSClientConfig:       &tls.Config{RootCAs: originCertPool, InsecureSkipVerify: cfg.NoTLSVerify},
 		ForceAttemptHTTP2:     cfg.Http2Origin,
+		// When the eyeball request carries no Accept-Encoding, the stdlib Transport adds
+		// "Accept-Encoding: gzip" on its own and transparently decodes the response, dropping
+		// Content-Encoding. Disabling that hands compression negotiation back to the caller;
+		// setFallbackAcceptEncoding then supplies the header explicitly.
+		DisableCompression: cfg.NoAutoDecompress,
 	}
 	if _, isHelloWorld := service.(*helloWorld); !isHelloWorld && cfg.OriginServerName != "" {
 		httpTransport.TLSClientConfig.ServerName = cfg.OriginServerName

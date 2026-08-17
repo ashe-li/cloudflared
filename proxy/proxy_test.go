@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"flag"
 	"fmt"
@@ -353,6 +354,109 @@ func TestProxyMultipleOrigins(t *testing.T) {
 	}
 
 	runIngressTestScenarios(t, unvalidatedIngress, tests)
+}
+
+// TestProxyNoAutoDecompress covers the originRequest.noAutoDecompress option.
+//
+// The origin Transport is built with the stdlib default DisableCompression=false, so an eyeball
+// request that arrives without an Accept-Encoding header makes the Transport add
+// "Accept-Encoding: gzip" of its own accord and then transparently decode the reply, dropping
+// Content-Encoding and forwarding more bytes to Cloudflare's edge than the origin sent. Enabling
+// the option hands that negotiation back to cloudflared: the origin is offered an explicit
+// Accept-Encoding and its compressed body is forwarded as it was received.
+func TestProxyNoAutoDecompress(t *testing.T) {
+	plainBody := []byte(strings.Repeat("no-auto-decompress ", 100))
+
+	var buf bytes.Buffer
+	gzw := gzip.NewWriter(&buf)
+	_, err := gzw.Write(plainBody)
+	require.NoError(t, err)
+	require.NoError(t, gzw.Close())
+	compressedBody := buf.Bytes()
+
+	// Serves a gzipped body to anything that asks for gzip, and echoes the Accept-Encoding it
+	// received back as a header so the test can assert on what actually reached the origin.
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Observed-Accept-Encoding", r.Header.Get("Accept-Encoding"))
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = w.Write(compressedBody)
+			return
+		}
+		_, _ = w.Write(plainBody)
+	}))
+	defer origin.Close()
+
+	newProxy := func(t *testing.T, noAutoDecompress bool) *Proxy {
+		t.Helper()
+		ingressRule, err := ingress.ParseIngress(&config.Configuration{
+			TunnelID: t.Name(),
+			Ingress: []config.UnvalidatedIngressRule{
+				{
+					Hostname:      "origin.example.com",
+					Service:       origin.URL,
+					OriginRequest: config.OriginRequestConfig{NoAutoDecompress: &noAutoDecompress},
+				},
+				{Hostname: "*", Service: "http_status:404"},
+			},
+		})
+		require.NoError(t, err)
+
+		log := zerolog.Nop()
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		require.NoError(t, ingressRule.StartOrigins(&log, ctx.Done()))
+
+		originDialer := ingress.NewOriginDialer(ingress.OriginConfig{
+			DefaultDialer:   testDefaultDialer,
+			TCPWriteTimeout: 1 * time.Second,
+		}, &log)
+		return NewOriginProxy(ingressRule, originDialer, testTags, cfdflow.NewLimiter(0), &log)
+	}
+
+	proxyGet := func(t *testing.T, proxy *Proxy, acceptEncoding string) *mockHTTPRespWriter {
+		t.Helper()
+		log := zerolog.Nop()
+		responseWriter := newMockHTTPRespWriter()
+		req, err := http.NewRequest(http.MethodGet, "http://origin.example.com", nil)
+		require.NoError(t, err)
+		if acceptEncoding != "" {
+			req.Header.Set("Accept-Encoding", acceptEncoding)
+		}
+		require.NoError(t, proxy.ProxyHTTP(responseWriter, tracing.NewTracedHTTPRequest(req, 0, &log), false))
+		return responseWriter
+	}
+
+	t.Run("disabled: the Transport negotiates and decodes gzip on its own", func(t *testing.T) {
+		responseWriter := proxyGet(t, newProxy(t, false), "")
+
+		assert.Equal(t, "gzip", responseWriter.Header().Get("X-Observed-Accept-Encoding"),
+			"the stdlib Transport should still be the one asking the origin for gzip")
+		assert.Empty(t, responseWriter.Header().Get("Content-Encoding"),
+			"the stdlib Transport strips Content-Encoding after decoding the body itself")
+		assert.Equal(t, plainBody, responseWriter.Body.Bytes(),
+			"the body should reach the edge decoded, as it does today")
+	})
+
+	t.Run("enabled without Accept-Encoding: origin gets the fallback and the body stays compressed", func(t *testing.T) {
+		responseWriter := proxyGet(t, newProxy(t, true), "")
+
+		assert.Equal(t, "gzip, br", responseWriter.Header().Get("X-Observed-Accept-Encoding"),
+			"an eyeball request with no Accept-Encoding should reach the origin carrying the fallback")
+		assert.Equal(t, "gzip", responseWriter.Header().Get("Content-Encoding"),
+			"Content-Encoding must survive: nothing may decode the body on the way through")
+		assert.Equal(t, compressedBody, responseWriter.Body.Bytes(),
+			"the origin's compressed bytes must be forwarded unchanged")
+	})
+
+	t.Run("enabled with Accept-Encoding: the eyeball's own value is forwarded untouched", func(t *testing.T) {
+		responseWriter := proxyGet(t, newProxy(t, true), "identity")
+
+		assert.Equal(t, "identity", responseWriter.Header().Get("X-Observed-Accept-Encoding"),
+			"the fallback must never overwrite an Accept-Encoding the eyeball already sent")
+		assert.Empty(t, responseWriter.Header().Get("Content-Encoding"))
+		assert.Equal(t, plainBody, responseWriter.Body.Bytes())
+	})
 }
 
 type MultipleIngressTest struct {
