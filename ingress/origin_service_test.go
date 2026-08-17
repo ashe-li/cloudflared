@@ -4,8 +4,23 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
+
+// TestNewHTTPTransportNoAutoDecompress pins the transport half of noAutoDecompress. The
+// Accept-Encoding fallback in RoundTrip means the stdlib Transport is never handed a request
+// without an Accept-Encoding, so this wiring is not reachable through an end-to-end proxy test;
+// asserting it here keeps the transport from silently going back to decoding on its own should
+// a future origin service reach it by another route.
+func TestNewHTTPTransportNoAutoDecompress(t *testing.T) {
+	for _, noAutoDecompress := range []bool{false, true} {
+		log := zerolog.Nop()
+		transport, err := newHTTPTransport(&httpService{}, OriginRequestConfig{NoAutoDecompress: noAutoDecompress}, &log)
+		require.NoError(t, err)
+		require.Equal(t, noAutoDecompress, transport.DisableCompression)
+	}
+}
 
 func TestAddPortIfMissing(t *testing.T) {
 	testCases := []struct {
